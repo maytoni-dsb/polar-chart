@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": false, "declaration": true, "emitDeclarationOnly": true, "outDir": "dist" },
+  "include": ["src/index.ts", "src/chart.ts", "src/read.ts", "src/photometry.ts"]
+}

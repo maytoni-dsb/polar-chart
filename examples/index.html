@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Полярная КСС — пример</title>
+<style>
+  body { font-family: 'Suisse Intl', 'Helvetica Neue', Helvetica, Arial, sans-serif; margin: 32px; }
+  #chart svg { width: 320px; height: 320px; border: 1px solid #ddd; }
+  #chart { margin: 16px 0; }
+</style>
+</head>
+<body>
+<p><input type="file" id="file" accept=".ies,.ldt"> <a id="save" hidden>Скачать SVG</a></p>
+<div id="chart"></div>
+<script src="../dist/polar-chart.iife.js"></script>
+<script>
+  document.getElementById('file').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const svg = PolarChart.polarSvgFromFile(new Uint8Array(await f.arrayBuffer()), f.name);
+    document.getElementById('chart').innerHTML = svg;
+    const a = document.getElementById('save');
+    a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    a.download = f.name.replace(/\.\w+$/, '') + '.svg';
+    a.hidden = false;
+  });
+</script>
+</body>
+</html>
