@@ -1,6 +1,6 @@
 {
   "name": "@maytoni/polar-chart",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Полярная КСС в квадрате 40 × 40 мм (каталог MAYTONI): IES / LDT → SVG",
   "type": "module",
   "main": "./dist/index.js",

@@ -334,21 +334,20 @@ var PolarChart = (() => {
     const factor = unit === "cdklm" ? 1e3 / referenceFlux(p) : 1;
     const axial = c.symmetry === "axial" || c.hAngles.length === 1;
     const planes = (opts.planes?.length ? opts.planes : defaultPlanes(p)).slice(0, 6);
-    let up = 0;
-    c.candela.forEach((row) => row.forEach((x, j) => {
-      if (c.vAngles[j] > 90 + 1e-6) up = Math.max(up, x);
-    }));
-    const pk = peakValue(c);
-    const gLimit = pk > 0 && up > 5e-3 * pk ? 180 : 90;
+    const gMin = c.vAngles[0] ?? 0;
+    const gMax = c.vAngles[c.vAngles.length - 1] ?? 0;
+    const mode = gMax <= 90 + 1e-6 ? "down" : gMin >= 90 - 1e-6 ? "up" : "both";
+    const gLimit = mode === "down" ? 90 : 180;
     const gs = c.vAngles.filter((g) => g <= gLimit + 1e-9);
     const curve = (cc) => gs.map((g) => [g, intensityC(c, cc, g) * factor]);
     const cs = compactSymmetry(c);
+    const csB = mode === "up" ? { ...cs, vAngles: cs.vAngles.map((g) => 180 - g).reverse(), candela: cs.candela.map((row) => [...row].reverse()) } : cs;
     const series = (axial ? [planes[0] ?? 0] : planes).map((pc) => {
       const main = curve(pc);
       const opposite = curve(pc + 180);
       const right = main.map(([g, v]) => [v * Math.sin(g * RAD2), v * Math.cos(g * RAD2)]);
       const left = opposite.map(([g, v]) => [-v * Math.sin(g * RAD2), v * Math.cos(g * RAD2)]);
-      const b = beamAngle(cs, pc % 180);
+      const b = beamAngle(csB, pc % 180);
       return { c: pc, label: planeLabel(axial ? 0 : pc), beam: b != null && b <= 180 ? b : null, points: [...left.reverse(), ...right] };
     });
     const unitLabel = UNIT_LABEL[lang][unit];
@@ -358,8 +357,10 @@ var PolarChart = (() => {
     const band = fs * 1.15 * 2 + fs * 0.35;
     const GB = SIDE - band;
     const hub = 0.05 * SIDE;
+    const sg = mode === "up" ? -1 : 1;
     let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-    for (const s of series) for (const [x, y] of s.points) {
+    for (const s of series) for (const [x, yy] of s.points) {
+      const y = sg * yy;
       x0 = Math.min(x0, x);
       x1 = Math.max(x1, x);
       y0 = Math.min(y0, y);
@@ -368,27 +369,26 @@ var PolarChart = (() => {
     const topPad = fs * 0.3;
     const room = hub * 1.2;
     const labelMid = GB - inset - fs * 0.35;
+    const oyF = mode === "both" ? GB / 2 : topPad + room;
     const kx = SIDE * 0.47 / Math.max(-x0, x1, 1e-9);
-    const kFor = (rv) => {
-      const kA = (labelMid - topPad - room) / rv;
-      return -y0 * kA <= room ? kA : (labelMid - topPad) / (rv - y0);
-    };
+    const kFor = (rv) => (labelMid - oyF) / rv;
+    const fitsTop = (kk) => -y0 * kk <= oyF - topPad + 1e-9;
     let ringValue = nice(Math.max(y1, 1e-9) * 1.02);
     let k = kFor(ringValue);
     const labelTop = labelMid - fs * 0.55;
     const hitsLabel = (kk, rv) => {
       const oyy = labelMid - rv * kk;
       const hw = (String(rv).length + unitLabel.length + 1) * fs * 0.3 + fs * 0.3;
-      return series.some((s) => s.points.some(([x, y]) => Math.abs(x * kk) <= hw && oyy + y * kk > labelTop));
+      return series.some((s) => s.points.some(([x, y]) => Math.abs(x * kk) <= hw && oyy + sg * y * kk > labelTop));
     };
-    for (let i = 0; i < 16 && (k > kx || hitsLabel(k, ringValue)); i++) {
+    for (let i = 0; i < 60 && (k > kx || !fitsTop(k) || hitsLabel(k, ringValue)); i++) {
       ringValue = nice(ringValue * 1.001);
       k = kFor(ringValue);
     }
     const m0 = ringValue / 10 ** Math.floor(Math.log10(ringValue));
     const div = { 1: 5, 1.2: 4, 1.5: 5, 2: 4, 2.5: 5, 3: 3, 4: 4, 5: 5, 6: 4, 8: 4 };
     const ringStep = ringValue / div[Math.round(m0 * 10) / 10] || ringValue / 5;
-    return { series, unitLabel, factor, gLimit, ringValue, ringStep, k, origin: [SIDE / 2, labelMid - ringValue * k] };
+    return { series, unitLabel, factor, gLimit, ringValue, ringStep, k, origin: [SIDE / 2, mode === "up" ? GB - oyF : oyF], mode };
   }
   var counter = 0;
   var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -410,7 +410,9 @@ var PolarChart = (() => {
     const Y = (y) => oy + y * k;
     const far = Math.max(Math.hypot(ox, oy), Math.hypot(SIDE - ox, oy), Math.hypot(ox, GB - oy), Math.hypot(SIDE - ox, GB - oy)) / k;
     const rings = [];
-    for (let v = ringStep; v <= far + ringStep; v += ringStep) if (v * k > hub * 1.3) rings.push(Math.round(v / ringStep) * ringStep);
+    if (ringStep > 0 && k > 0 && Number.isFinite(far)) {
+      for (let v = ringStep; v <= far + ringStep && rings.length < 200; v += ringStep) if (v * k > hub * 1.3) rings.push(Math.round(v / ringStep) * ringStep);
+    }
     const edge = (dx, dy) => {
       let t = Infinity;
       if (dx > 1e-9) t = Math.min(t, (SIDE - ox) / dx);
@@ -453,16 +455,28 @@ var PolarChart = (() => {
     const font = esc(opts.fontFamily ?? POLAR.fontFamily);
     const text = `fill="${ink}" font-family="${font}" style="font-variant-numeric: tabular-nums"`;
     const halo = `stroke="${rgb(POLAR.paper)}" stroke-width="${POLAR.halo}" stroke-linejoin="round" paint-order="stroke"`;
-    const rowY = GB - inset;
-    const atRow = (dx, dy) => dy > 1e-9 ? ox + dx * (rowY - fs * 0.35 - oy) / dy : ox;
-    const half30 = fs * 0.9;
+    const flip = m.mode === "up";
+    const labelMid = GB - inset - fs * 0.35;
+    const rowY = flip ? GB - labelMid + fs * 0.35 : GB - inset;
+    const oyF = flip ? GB - oy : oy;
+    const atRow = (dx, dy) => dy > 1e-9 ? ox + dx * (labelMid - oyF) / dy : ox;
     const fmt = (v) => v.toLocaleString(lang, { maximumFractionDigits: 3, useGrouping: false });
+    const angText = (g) => `${flip ? 180 - g : g}\xB0`;
+    const halfOf = (g) => angText(g).length * fs * 0.3;
+    const reach = (g) => atRow(Math.sin(g * RAD2), Math.cos(g * RAD2)) - ox;
+    let ga = 15;
+    const miss = (g) => Math.abs(reach(g) - (SIDE / 2 - inset - halfOf(g)));
+    for (let g = 30; g <= 75; g += 15) if (miss(g) < miss(ga) - 1e-9) ga = g;
+    const half = halfOf(ga);
+    const ringText = `${fmt(ringValue)} ${m.unitLabel}`;
+    const minOff = (String(ringValue).length + m.unitLabel.length + 1) * fs * 0.3 + half + fs * 0.3;
     out.push(`<g ${text} font-size="${n(fs)}" text-anchor="middle">`);
     for (const sg of [-1, 1]) {
-      const x = Math.min(SIDE - inset - half30, Math.max(inset + half30, atRow(sg * Math.sin(30 * RAD2), Math.cos(30 * RAD2))));
-      out.push(`<text x="${n(x)}" y="${n(rowY)}" ${halo}>30\xB0</text>`);
+      const off = Math.max(reach(ga), minOff);
+      const x = Math.min(SIDE - inset - half, Math.max(inset + half, ox + sg * off));
+      out.push(`<text x="${n(x)}" y="${n(rowY)}" ${halo}>${angText(ga)}</text>`);
     }
-    out.push(`<text x="${n(ox)}" y="${n(rowY)}" ${halo}>${esc(`${fmt(ringValue)} ${m.unitLabel}`)}</text>`);
+    out.push(`<text x="${n(ox)}" y="${n(rowY)}" ${halo}>${esc(ringText)}</text>`);
     out.push("</g>");
     const nLeg = m.series.length;
     const yLast = SIDE - inset - fs * 0.1;
@@ -630,6 +644,6 @@ var PolarChart = (() => {
   function polarSvgFromFile(input, fileName = "", opts = {}) {
     return renderPolarSvg(readPhotometry(input, fileName), opts);
   }
-  var VERSION = "1.0.0";
+  var VERSION = "1.1.0";
   return __toCommonJS(index_exports);
 })();

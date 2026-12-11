@@ -11,7 +11,7 @@
 **Проект с npm** (React, Vite, Node):
 
 ```sh
-npm install github:maytoni-dsb/polar-chart#v1.0.0
+npm install github:maytoni-dsb/polar-chart#v1.1.0
 ```
 
 ```ts
@@ -57,6 +57,6 @@ npx polar-chart ART-001.ies --lang en --unit cd --planes 0,90
 
 ## Версии
 
-Версия задаёт вид графика. Изменение вида — новая версия, обновление эталонов в `tests/expected` и запись в `CHANGELOG.md`. Проекты переходят на новую версию сами, сменой `#v1.0.0` в зависимости.
+Версия задаёт вид графика. Изменение вида — новая версия, обновление эталонов в `tests/expected` и запись в `CHANGELOG.md`. Проекты переходят на новую версию сами, сменой `#v1.1.0` в зависимости.
 
 Разработка: `npm install`, `npm test`, `npm run build`. Папка `dist` хранится в репозитории: так пакет ставится с GitHub без сборки.

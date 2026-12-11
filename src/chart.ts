@@ -3,7 +3,7 @@
  * Алгоритм и константы — спецификация «Полярная КСС в квадрате» и docs/decisions.md редактора.
  */
 
-import { beamAngle, compactSymmetry, computeFlux, intensityC, peakValue, toTypeC, type PolarPhotometry } from './photometry';
+import { beamAngle, compactSymmetry, computeFlux, intensityC, toTypeC, type PolarPhotometry } from './photometry';
 
 export type Lang = 'ru' | 'en' | 'de';
 export type Unit = 'cdklm' | 'cd';
@@ -76,7 +76,7 @@ export interface PolarModel {
   unitLabel: string;
   /** Множитель кд → единицы графика. */
   factor: number;
-  /** Предел γ: 90 или 180. */
+  /** Предел γ: 90 (вниз) или 180. */
   gLimit: number;
   /** Значение подписанной дуги. */
   ringValue: number;
@@ -86,6 +86,12 @@ export interface PolarModel {
   k: number;
   /** Начало координат, мм. */
   origin: [number, number];
+  /**
+   * Куда светит светильник — по сетке γ файла: down — γ ≤ 90°, up — γ ≥ 90°, both — сетка переходит через 90°.
+   * Начало координат: down — 8,8 % высоты сетки от верха, up — столько же от низа, both — середина сетки;
+   * у up подписи у верхнего края сетки («150°»), у остальных — у нижнего («30°»).
+   */
+  mode: 'down' | 'up' | 'both';
 }
 
 function planeLabel(c: number): string {
@@ -123,21 +129,26 @@ export function polarModel(p: PolarPhotometry, opts: PolarOptions = {}): PolarMo
   const axial = c.symmetry === 'axial' || c.hAngles.length === 1;
   const planes = (opts.planes?.length ? opts.planes : defaultPlanes(p)).slice(0, 6);
 
-  // есть ли заметный свет выше горизонта (больше 0,5 % от максимума)
-  let up = 0;
-  c.candela.forEach((row) => row.forEach((x, j) => { if (c.vAngles[j] > 90 + 1e-6) up = Math.max(up, x); }));
-  const pk = peakValue(c);
-  const gLimit = pk > 0 && up > 0.005 * pk ? 180 : 90;
+  // куда светит — по сетке углов файла (не по значениям): γ только до 90° — вниз, только от 90° — вверх,
+  // сетка переходит через 90° — в обе полусферы (даже если силы света выше горизонта нулевые)
+  const gMin = c.vAngles[0] ?? 0;
+  const gMax = c.vAngles[c.vAngles.length - 1] ?? 0;
+  const mode: PolarModel['mode'] = gMax <= 90 + 1e-6 ? 'down' : gMin >= 90 - 1e-6 ? 'up' : 'both';
+  const gLimit = mode === 'down' ? 90 : 180;
   const gs = c.vAngles.filter((g) => g <= gLimit + 1e-9);
   const curve = (cc: number) => gs.map((g) => [g, intensityC(c, cc, g) * factor] as [number, number]);
   const cs = compactSymmetry(c);
+  // у светильников вверх пучок — вокруг γ 180°: угол считаем по отражённым данным (γ → 180° − γ)
+  const csB = mode === 'up'
+    ? { ...cs, vAngles: cs.vAngles.map((g) => 180 - g).reverse(), candela: cs.candela.map((row) => [...row].reverse()) }
+    : cs;
 
   const series: PolarSeries[] = (axial ? [planes[0] ?? 0] : planes).map((pc) => {
     const main = curve(pc);
     const opposite = curve(pc + 180);
     const right = main.map(([g, v]) => [v * Math.sin(g * RAD), v * Math.cos(g * RAD)] as [number, number]);
     const left = opposite.map(([g, v]) => [-v * Math.sin(g * RAD), v * Math.cos(g * RAD)] as [number, number]);
-    const b = beamAngle(cs, pc % 180);
+    const b = beamAngle(csB, pc % 180);
     return { c: pc, label: planeLabel(axial ? 0 : pc), beam: b != null && b <= 180 ? b : null, points: [...left.reverse(), ...right] };
   });
   const unitLabel = UNIT_LABEL[lang][unit];
@@ -149,32 +160,35 @@ export function polarModel(p: PolarPhotometry, opts: PolarOptions = {}): PolarMo
   const band = fs * 1.15 * 2 + fs * 0.35;
   const GB = SIDE - band;
   const hub = 0.05 * SIDE;
+  // расчёт — в системе, где подписи внизу: у светильников вверх кривые отражены по вертикали (y' = −y)
+  const sg = mode === 'up' ? -1 : 1;
   let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-  for (const s of series) for (const [x, y] of s.points) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  for (const s of series) for (const [x, yy] of s.points) { const y = sg * yy; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const topPad = fs * 0.3;
   const room = hub * 1.2;
   const labelMid = GB - inset - fs * 0.35;
+  // начало координат — по центру по горизонтали; по вертикали — у края (8,8 % высоты сетки) или посередине
+  const oyF = mode === 'both' ? GB / 2 : topPad + room;
   const kx = (SIDE * 0.47) / Math.max(-x0, x1, 1e-9);
-  const kFor = (rv: number) => {
-    const kA = (labelMid - topPad - room) / rv;
-    return -y0 * kA <= room ? kA : (labelMid - topPad) / (rv - y0);
-  };
+  const kFor = (rv: number) => (labelMid - oyF) / rv;
+  // кривые над началом координат (в сторону от подписей) должны поместиться до края сетки
+  const fitsTop = (kk: number) => -y0 * kk <= oyF - topPad + 1e-9;
   let ringValue = nice(Math.max(y1, 1e-9) * 1.02);
   let k = kFor(ringValue);
   const labelTop = labelMid - fs * 0.55;
   const hitsLabel = (kk: number, rv: number) => {
     const oyy = labelMid - rv * kk;
     const hw = (String(rv).length + unitLabel.length + 1) * fs * 0.3 + fs * 0.3;
-    return series.some((s) => s.points.some(([x, y]) => Math.abs(x * kk) <= hw && oyy + y * kk > labelTop));
+    return series.some((s) => s.points.some(([x, y]) => Math.abs(x * kk) <= hw && oyy + sg * y * kk > labelTop));
   };
-  for (let i = 0; i < 16 && (k > kx || hitsLabel(k, ringValue)); i++) {
+  for (let i = 0; i < 60 && (k > kx || !fitsTop(k) || hitsLabel(k, ringValue)); i++) {
     ringValue = nice(ringValue * 1.001);
     k = kFor(ringValue);
   }
   const m0 = ringValue / 10 ** Math.floor(Math.log10(ringValue));
   const div: Record<number, number> = { 1: 5, 1.2: 4, 1.5: 5, 2: 4, 2.5: 5, 3: 3, 4: 4, 5: 5, 6: 4, 8: 4 };
   const ringStep = ringValue / div[Math.round(m0 * 10) / 10] || ringValue / 5;
-  return { series, unitLabel, factor, gLimit, ringValue, ringStep, k, origin: [SIDE / 2, labelMid - ringValue * k] };
+  return { series, unitLabel, factor, gLimit, ringValue, ringStep, k, origin: [SIDE / 2, mode === 'up' ? GB - oyF : oyF], mode };
 }
 
 // ——— SVG ———
@@ -203,7 +217,9 @@ export function renderPolarSvg(p: PolarPhotometry, opts: PolarOptions = {}): str
 
   const far = Math.max(Math.hypot(ox, oy), Math.hypot(SIDE - ox, oy), Math.hypot(ox, GB - oy), Math.hypot(SIDE - ox, GB - oy)) / k;
   const rings: number[] = [];
-  for (let v = ringStep; v <= far + ringStep; v += ringStep) if (v * k > hub * 1.3) rings.push(Math.round(v / ringStep) * ringStep);
+  // не больше 200 колец — защита от вырожденных данных
+  if (ringStep > 0 && k > 0 && Number.isFinite(far))
+    for (let v = ringStep; v <= far + ringStep && rings.length < 200; v += ringStep) if (v * k > hub * 1.3) rings.push(Math.round(v / ringStep) * ringStep);
   const edge = (dx: number, dy: number): [number, number] | null => {
     let t = Infinity;
     if (dx > 1e-9) t = Math.min(t, (SIDE - ox) / dx);
@@ -247,20 +263,37 @@ export function renderPolarSvg(p: PolarPhotometry, opts: PolarOptions = {}): str
   m.series.forEach((s, i) => out.push(`<path d="${path(s.points)}" ${curveAttrs(i)}/>`));
   out.push('</g>');
 
-  // подписи у нижнего края сетки: «30°» на лучах ±30°, значение дуги — на луче 0°
+  // подписи у края сетки: угол на луче, ближайшем к углу квадрата (у светильников вверх — 180° − γ), значение дуги — на луче 0° (180°)
   const font = esc(opts.fontFamily ?? POLAR.fontFamily);
   const text = `fill="${ink}" font-family="${font}" style="font-variant-numeric: tabular-nums"`;
   const halo = `stroke="${rgb(POLAR.paper)}" stroke-width="${POLAR.halo}" stroke-linejoin="round" paint-order="stroke"`;
-  const rowY = GB - inset;
-  const atRow = (dx: number, dy: number) => (dy > 1e-9 ? ox + (dx * (rowY - fs * 0.35 - oy)) / dy : ox);
-  const half30 = fs * 0.9;
+  // строка подписей: у нижнего края сетки, у светильников вверх — зеркально у верхнего
+  const flip = m.mode === 'up';
+  const labelMid = GB - inset - fs * 0.35;
+  const rowY = flip ? GB - labelMid + fs * 0.35 : GB - inset;
+  const oyF = flip ? GB - oy : oy; // начало координат в системе «подписи внизу»
+  const atRow = (dx: number, dy: number) => (dy > 1e-9 ? ox + (dx * (labelMid - oyF)) / dy : ox);
   const fmt = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 3, useGrouping: false });
+  // подписанный луч — ближайший к углу квадрата: из лучей через 15° — тот, что пересекает строку подписей
+  // ближе всего к крайнему положению подписи у края (вниз и вверх — обычно 30° / 150°, в обе стороны — 45°);
+  // подпись, которая не помещается, сдвигается внутрь квадрата
+  const angText = (g: number) => `${flip ? 180 - g : g}°`;
+  const halfOf = (g: number) => angText(g).length * fs * 0.3;
+  const reach = (g: number) => atRow(Math.sin(g * RAD), Math.cos(g * RAD)) - ox;
+  let ga = 15;
+  const miss = (g: number) => Math.abs(reach(g) - (SIDE / 2 - inset - halfOf(g)));
+  for (let g = 30; g <= 75; g += 15) if (miss(g) < miss(ga) - 1e-9) ga = g;
+  const half = halfOf(ga);
+  // подпись угла не ближе к центру, чем полуширина подписи дуги + своя полуширина + зазор
+  const ringText = `${fmt(ringValue)} ${m.unitLabel}`;
+  const minOff = (String(ringValue).length + m.unitLabel.length + 1) * fs * 0.3 + half + fs * 0.3;
   out.push(`<g ${text} font-size="${n(fs)}" text-anchor="middle">`);
   for (const sg of [-1, 1]) {
-    const x = Math.min(SIDE - inset - half30, Math.max(inset + half30, atRow(sg * Math.sin(30 * RAD), Math.cos(30 * RAD))));
-    out.push(`<text x="${n(x)}" y="${n(rowY)}" ${halo}>30°</text>`);
+    const off = Math.max(reach(ga), minOff);
+    const x = Math.min(SIDE - inset - half, Math.max(inset + half, ox + sg * off));
+    out.push(`<text x="${n(x)}" y="${n(rowY)}" ${halo}>${angText(ga)}</text>`);
   }
-  out.push(`<text x="${n(ox)}" y="${n(rowY)}" ${halo}>${esc(`${fmt(ringValue)} ${m.unitLabel}`)}</text>`);
+  out.push(`<text x="${n(ox)}" y="${n(rowY)}" ${halo}>${esc(ringText)}</text>`);
   out.push('</g>');
 
   // нижняя полоса: легенда и «α = …°» в строке каждой плоскости

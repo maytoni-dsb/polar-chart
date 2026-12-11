@@ -14,4 +14,4 @@ export function polarSvgFromFile(input: string | Uint8Array, fileName = '', opts
   return renderPolarSvg(readPhotometry(input, fileName), opts);
 }
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';

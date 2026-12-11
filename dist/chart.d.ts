@@ -60,7 +60,7 @@ export interface PolarModel {
     unitLabel: string;
     /** Множитель кд → единицы графика. */
     factor: number;
-    /** Предел γ: 90 или 180. */
+    /** Предел γ: 90 (вниз) или 180. */
     gLimit: number;
     /** Значение подписанной дуги. */
     ringValue: number;
@@ -70,6 +70,12 @@ export interface PolarModel {
     k: number;
     /** Начало координат, мм. */
     origin: [number, number];
+    /**
+     * Куда светит светильник — по сетке γ файла: down — γ ≤ 90°, up — γ ≥ 90°, both — сетка переходит через 90°.
+     * Начало координат: down — 8,8 % высоты сетки от верха, up — столько же от низа, both — середина сетки;
+     * у up подписи у верхнего края сетки («150°»), у остальных — у нижнего («30°»).
+     */
+    mode: 'down' | 'up' | 'both';
 }
 /** Плоскости по умолчанию: одна для осевой симметрии, C0–C180 и C90–C270 — для остальных. */
 export declare function defaultPlanes(p: PolarPhotometry): number[];
